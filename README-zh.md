@@ -12,7 +12,7 @@
   <a href="https://github.com/super3ben/agent-feedback-loop/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/super3ben/agent-feedback-loop?style=flat-square"></a>
 </p>
 
-<p align="center"><sub><b>运行时版本：0.11.0</b></sub></p>
+<p align="center"><sub><b>运行时版本：0.11.1</b></sub></p>
 
 <p align="center"><sub><a href="README.md">English</a></sub></p>
 
@@ -20,6 +20,14 @@
 提示里回到上下文。**
 
 > [!IMPORTANT]
+> **0.11.1**
+>
+> - **闭环的收口边现在有记录了。** 每轮都跑的规则区块，在教训正文真正送达模型时
+>   会写一行投递记录，于是同一家族之后再被抱怨，能被认出是复发。此前只有选择器
+>   通道有记录，区块存在的理由——那些家族——对复发和生命周期都是不可见的。
+> - **复发降权在选择阶段真正生效。** 生命周期状态以 family key 为键，选择阶段却用
+>   文档 id 去查，所以复发家族的 0.5 权重从未起过作用。
+>
 > **0.11.0**
 >
 > - **验证结果真正生效了。** `redundant` 判定会撤掉常驻指令行；此前 verify 报告

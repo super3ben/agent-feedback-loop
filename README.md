@@ -12,7 +12,7 @@
   <a href="https://github.com/super3ben/agent-feedback-loop/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/super3ben/agent-feedback-loop?style=flat-square"></a>
 </p>
 
-<p align="center"><sub><b>Runtime version: 0.11.0</b></sub></p>
+<p align="center"><sub><b>Runtime version: 0.11.1</b></sub></p>
 
 <p align="center"><sub><a href="README-zh.md">中文说明</a></sub></p>
 
@@ -20,6 +20,17 @@
 rule that returns on the next matching prompt.**
 
 > [!IMPORTANT]
+> **0.11.1**
+>
+> - **The loop's closing edge is now recorded.** The every-turn rules block
+>   writes a delivery row whenever lesson text actually reaches the model, so a
+>   later complaint about the same family is recognised as a recurrence. Before
+>   this, only the selector channel was recorded, and the families the block
+>   exists for were invisible to recurrence and lifecycle.
+> - **Demotion by recurrence now applies in selection.** Lifecycle states are
+>   keyed by family key, and selection looked them up by document id, so the
+>   0.5 weight for a recurred family had never taken effect.
+>
 > **0.11.0**
 >
 > - **Verification now acts on what it measures.** A `redundant` verdict
