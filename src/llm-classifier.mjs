@@ -125,10 +125,16 @@ function classifyPrompt({ userText, referentText }) {
 
 function parseVerdict(stdout) {
   const text = String(stdout ?? "");
-  // The model emits a reason then a JSON verdict. Match the last
-  // {"dissatisfied": true|false} so a reason mentioning "不满" or "true"
-  // earlier cannot flip the result.
-  const json = /[{\[]\s*"dissatisfied"\s*:\s*(true|false)\s*[}\]]/u.exec(text);
+  // The model emits a reason then a JSON verdict — and often puts the reason
+  // INSIDE the same object: {"reason": "…", "dissatisfied": true}. The old
+  // pattern required "dissatisfied" to be the first key after `{`, so that
+  // shape parsed as nothing and every such classification was released as
+  // provider_invalid (measured live: 1213 llm_released provider_invalid rows,
+  // and the first real-model loop run here hit it twice in a row). Match the
+  // key anywhere in the text and take the LAST occurrence so a reason quoting
+  // "true" or an earlier mention cannot flip the verdict.
+  const jsonMatches = [...text.matchAll(/"dissatisfied"\s*:\s*(true|false)/gu)];
+  const json = jsonMatches.at(-1);
   if (json) {
     return json[1] === "true"
       ? { admission: true, reasonCode: "llm_confirmed" }

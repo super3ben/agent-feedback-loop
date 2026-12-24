@@ -12,7 +12,7 @@
   <a href="https://github.com/super3ben/agent-feedback-loop/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/super3ben/agent-feedback-loop?style=flat-square"></a>
 </p>
 
-<p align="center"><sub><b>运行时版本：0.11.1</b></sub></p>
+<p align="center"><sub><b>运行时版本：0.12.0</b></sub></p>
 
 <p align="center"><sub><a href="README.md">English</a></sub></p>
 
@@ -20,6 +20,25 @@
 提示里回到上下文。**
 
 > [!IMPORTANT]
+> **0.12.0**
+>
+> - **实时注入看板。** `agent-feedback-loop dashboard` 只监听回环地址（默认
+>   `http://127.0.0.1:4780/`），每 3 秒轮询 control store：窗口内注入量、最近注入流
+>   （项目、会话、家族、严重度、通道、文档、会话内结果）、家族生命周期状态与注入/
+>   复发次数、按天注入趋势。只读快照读取，不写任何数据。
+> - **投诉会对照被投诉的那条回复来匹配。** 投诉常常只有几个字，主题写在被投诉的
+>   助手回复里。规则块匹配文本现在包含被投诉的回复（最多 1600 字符），教训能在投诉
+>   轮本身展开。在 90 个已有发布教训的投诉轮上实测：原来 48 个展开，现在补回 6 个、
+>   丢失 1 个。
+> - **带理由字段的分类器判定现在能解析。** 模型经常输出
+>   `{"reason": "…", "dissatisfied": true}`，把理由放在判定旁边；旧解析器要求
+>   `dissatisfied` 紧跟 `{`，导致这类回复一律被当成 `provider_invalid` 释放（线上
+>   库里 1,213 条）。现在在任意位置匹配并取最后一次出现。
+> - **eval 闭环补齐。** `eval/proactive-injection.mjs` 度量投诉前教训是否已在模型
+>   眼前；`test/loop-simulation.test.mjs` 跑确定性闭环（投诉 → 评审 → 发布 → 复发
+>   注入 → 无关 prompt 不展开）；`eval/loop-sim-real.mjs` 用真实 claude CLI 跑同一条
+>   链，并加一条对照完全没有 `.agent` 项目的 A/B 行为臂。
+>
 > **0.11.1**
 >
 > - **闭环的收口边现在有记录了。** 每轮都跑的规则区块，在教训正文真正送达模型时
@@ -378,6 +397,28 @@ agent-feedback-loop reflections archive --project /绝对路径/项目 --apply  
 
 `archive` 退役**同时**满足「早于 `--after-days`（默认 30 天）」且「从未投递过」的文档，
 移动到 `reflections/archive/`。投递过的文档无论多旧都不动。它是移动而非删除，且默认只预演。
+
+## 注入看板
+
+本地实时看板，回答「哪些反思在会话过程中被注入了、注入后有没有再复发」：
+
+```sh
+agent-feedback-loop dashboard                    # 默认 http://127.0.0.1:4780/
+agent-feedback-loop dashboard --port 4780 --open
+agent-feedback-loop dashboard --project /绝对路径/项目 --window 30
+```
+
+只监听回环地址，通过只读快照读取 control store，不写任何数据；页面每 3 秒轮询
+`/api/dashboard`。看板展示：
+
+- 窗口内注入文档次、覆盖会话/家族数、规则块注入轮次与字节（full/compact 分布）；
+- 最近注入流（时间、项目、会话、家族、严重度、通道、文档标题、会话内结果）；
+- 家族效果：lifecycle 状态（`preempted` 再次遇到未复发 / `recurred` 注入后复发 /
+  `dormant` / `too_early` / `never_delivered`）、注入次数、复发次数；
+- 会话列表与按天注入趋势。
+
+「同会话未复发」和 `preempted` 是相关性信号，不是因果证明；「注入后复发」指同一会话
+在注入之后又出现了同族投诉。
 
 ## 旧数据导出
 

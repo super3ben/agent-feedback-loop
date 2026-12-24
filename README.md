@@ -12,7 +12,7 @@
   <a href="https://github.com/super3ben/agent-feedback-loop/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/super3ben/agent-feedback-loop?style=flat-square"></a>
 </p>
 
-<p align="center"><sub><b>Runtime version: 0.11.1</b></sub></p>
+<p align="center"><sub><b>Runtime version: 0.12.0</b></sub></p>
 
 <p align="center"><sub><a href="README-zh.md">中文说明</a></sub></p>
 
@@ -20,6 +20,32 @@
 rule that returns on the next matching prompt.**
 
 > [!IMPORTANT]
+> **0.12.0**
+>
+> - **A live injection dashboard.** `agent-feedback-loop dashboard` serves a
+>   loopback-only page (default `http://127.0.0.1:4780/`) that polls the control
+>   store every 3 seconds: injections in the window, the recent injection feed
+>   (project, session, family, severity, channel, document, same-session outcome),
+>   per-family lifecycle state with deliveries and recurrences, and a daily
+>   injection chart. It reads through the read-only snapshot path and never writes.
+> - **A complaint now matches against the reply it complains about.** A complaint
+>   is often a few words — the subject lives in the assistant reply being
+>   complained about. The rules-block match text now includes the complained-about
+>   reply (up to 1600 chars), so the lesson can expand on the complaint turn
+>   itself. Measured over 90 complaint turns with a published lesson: 48 expanded
+>   before, 6 more recovered and 1 lost after.
+> - **Classifier verdicts carrying the reason now parse.** Models often emit
+>   `{"reason": "…", "dissatisfied": true}` with the reason beside the verdict;
+>   the parser required `dissatisfied` first and released every such reply as
+>   `provider_invalid` (1,213 such releases in the live store). It now finds the
+>   key anywhere and takes the last occurrence.
+> - **The eval loop now covers the whole loop.** `eval/proactive-injection.mjs`
+>   measures whether a lesson was in front of the model before the complaint;
+>   `test/loop-simulation.test.mjs` runs the deterministic chain (complaint →
+>   reviewer → publish → recurrence injection → unrelated prompt expands nothing);
+>   `eval/loop-sim-real.mjs` runs the same chain with the real claude CLI and an
+>   A/B behaviour arm against a project with no `.agent` at all.
+>
 > **0.11.1**
 >
 > - **The loop's closing edge is now recorded.** The every-turn rules block
@@ -461,6 +487,32 @@ as proof of effect.
 30) **and** have never been delivered to a session, moving them to
 `reflections/archive/`. Delivered documents are left alone regardless of age. It
 is a move, not a delete, and it defaults to a dry run.
+
+## Injection dashboard
+
+A local, live dashboard answering "which reflections were injected during sessions,
+and did the same complaint come back afterwards":
+
+```sh
+agent-feedback-loop dashboard                    # http://127.0.0.1:4780/
+agent-feedback-loop dashboard --port 4780 --open
+agent-feedback-loop dashboard --project /abs/project --window 30
+```
+
+It binds loopback only and reads the control store through the read-only snapshot
+path; the page polls `/api/dashboard` every 3 seconds. It shows:
+
+- injections in the window, sessions and families covered, rules-block prompts and
+  bytes (full/compact split);
+- the recent injection feed (time, project, session, family, severity, channel,
+  document title, same-session outcome);
+- per-family effect: lifecycle state (`preempted`, `recurred`, `dormant`,
+  `too_early`, `never_delivered`), deliveries and recurrences;
+- recent sessions and a daily injection chart.
+
+"Quiet in the same session" and `preempted` are correlation signals, not proof of
+causation; "recurred" means a complaint of the same family arrived in the same
+session after the lesson was already shown there.
 
 ## Legacy data export
 

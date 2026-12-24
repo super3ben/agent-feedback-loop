@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 
 import { doctor, install, pathsFor, uninstall } from "./index.mjs";
 import { captureObservedSession, normalizeAssistantReferentEvent, normalizeHookEvent } from "./capture.mjs";
-import { initializeControlStore, openControlStore } from "./control-store.mjs";
+import { initializeControlStore, openControlStore, openControlStoreReadOnly } from "./control-store.mjs";
 import { BlobKeyProvider, EncryptedBlobStore } from "./crypto-store.mjs";
 import { detectFeedbackCandidate, feedbackSourceIdentity, isNeutralOperationPrompt } from "./feedback-signal.mjs";
 import { launchDetachedDirectionReview, launchDetachedLLMClassifier, launchDetachedReviewer, recoverDueClassifiers, recoverDueReviewers } from "./reviewer-launcher.mjs";
@@ -39,6 +39,8 @@ import { dreamOverReflections } from "./reflection-dream.mjs";
 import { readReflectionCatalog } from "./reflection-document.mjs";
 import { selectFamiliesToVerify, verifyFamily, weightForVerdict } from "./lesson-verify.mjs";
 import { buildRulesBlock } from "./rules-writer.mjs";
+import { buildDashboardSnapshot, firstHeadingTitle } from "./dashboard-data.mjs";
+import { createDashboardServer } from "./dashboard-server.mjs";
 
 const CLI_FILE = fileURLToPath(new URL("../bin/agent-feedback-loop.mjs", import.meta.url));
 const EXECUTION_HOOK_EVENTS = new Set(["PreToolUse"]);
@@ -188,6 +190,11 @@ const PROMPT_SELECTION_LIMITS = Object.freeze({
   maxDocumentTokens: 640,
   maxTotalTokens: 1600
 });
+// How much of the complained-about assistant reply joins the rules-block match
+// text. The referent is already capped at 16 KB on capture; 1600 chars measured
+// the same as the full text on live complaint turns, and keeps the prompt
+// digest and matching cheap.
+const REFERENT_MATCH_CHARS = 1600;
 const LOG_EVENTS = new Set([
   "prompt_capture_completed",
   "feedback_signal_evaluated",
@@ -921,9 +928,22 @@ export async function handlePromptHook({
   }
   // What the rules block matches against: topic from either source, since it
   // only decides whether a section is on subject at all.
-  const selectionText = conversationContext
+  //
+  // A complaint is usually short — 「1」「还是没有生效啊」 — and its subject
+  // lives in the assistant reply being complained about, not in the user's
+  // words. Matching on the user text alone expands nothing on the exact turn a
+  // lesson is needed. Measured over 90 complaint turns that had a published
+  // lesson (14 days of live data): the block expanded the right family on 48;
+  // adding the referent reply recovered 6 more and lost 1.
+  const referentText = typeof signal?.referent?.text === "string"
+    ? signal.referent.text.slice(-REFERENT_MATCH_CHARS)
+    : "";
+  const baseSelectionText = conversationContext
     ? `${conversationContext} ${currentPrompt} ${currentPrompt}`
     : currentPrompt;
+  const selectionText = referentText
+    ? `${baseSelectionText} ${referentText}`
+    : baseSelectionText;
 
   // Read the every-turn rules block BEFORE selecting, because selection has to
   // know which families it already covers. A family that reached the rules tier
@@ -1344,6 +1364,7 @@ Usage:
   agent-feedback-loop doctor [--home <path>]
   agent-feedback-loop doctor --live [--home <path>]
   agent-feedback-loop status [--home <path>] [--lang en|zh]
+  agent-feedback-loop dashboard [--port <n>] [--project <path>] [--home <path>] [--open]
   agent-feedback-loop reflections archive [--home <path>] [--after-days <n>] [--apply]
   agent-feedback-loop reflections effectiveness [--home <path>] [--project <path>]
   agent-feedback-loop legacy-export --source-db <absolute-path> --output-dir <absolute-path> --dry-run|--apply
@@ -2021,6 +2042,85 @@ export async function main(args, {
     } finally {
       store.close();
     }
+  }
+  if (command === "dashboard") {
+    // A local, live view of what the injection channels actually delivered and
+    // what happened afterwards. It reads the control store through the
+    // read-only snapshot path, never writes, and binds loopback only.
+    const portRaw = optionValue(options.args, "--port", "4780");
+    const port = Number(portRaw);
+    if (!Number.isSafeInteger(port) || port < 0 || port > 65535) {
+      throw new Error("--port must be an integer between 0 and 65535");
+    }
+    const projectOption = optionValue(options.args, "--project", null);
+    const projectFilter = projectOption ? path.resolve(projectOption) : null;
+    const paths = pathsFor(options.home);
+
+    // Polling every few seconds would otherwise copy the 30+ MB store on every
+    // request; one snapshot per second is live enough for a dashboard.
+    let cache = null;
+    const titleCache = new Map();
+    const loadSnapshot = async ({ windowDays, projectId }) => {
+      const key = `${windowDays}|${projectId ?? ""}`;
+      const now = Date.now();
+      if (cache && cache.key === key && now - cache.at < 1000) return cache.snapshot;
+      const store = openControlStoreReadOnly({ paths });
+      try {
+        const snapshot = buildDashboardSnapshot({
+          emissions: store.listDashboardEmissions({ projectId }),
+          complaints: store.listDashboardComplaints({ projectId }),
+          telemetry: store.listInjectionTelemetry({ projectId, limit: 2000 }),
+          now,
+          windowDays
+        });
+        // Half the documents are named by a hex slug, so the readable part is
+        // the first heading inside the file. Titles never change for a given
+        // path, so they are read once and cached.
+        for (const item of snapshot.feed) {
+          if (!item.documentPath) continue;
+          let title = titleCache.get(item.documentPath);
+          if (title === undefined) {
+            title = null;
+            try {
+              title = firstHeadingTitle(await readFile(item.documentPath, "utf8"));
+            } catch {
+              title = null;
+            }
+            titleCache.set(item.documentPath, title);
+          }
+          if (title) item.title = title.length > 120 ? `${title.slice(0, 120)}…` : title;
+        }
+        cache = { key, at: now, snapshot };
+        return snapshot;
+      } finally {
+        store.close();
+      }
+    };
+
+    const server = createDashboardServer({ loadSnapshot });
+    await new Promise((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(port, "127.0.0.1", resolve);
+    });
+    const address = server.address();
+    const url = `http://127.0.0.1:${address.port}/`;
+    console.log(`agent-feedback-loop dashboard: ${url}`);
+    if (options.args.includes("--open")) {
+      const opener = process.platform === "darwin" ? "open"
+        : process.platform === "win32" ? "cmd" : "xdg-open";
+      const openerArgs = process.platform === "win32" ? ["/c", "start", "", url] : [url];
+      try {
+        spawn(opener, openerArgs, { stdio: "ignore", detached: true }).unref();
+      } catch {
+        // A missing opener leaves the printed URL to be opened by hand.
+      }
+    }
+    await new Promise((resolve) => {
+      process.once("SIGINT", resolve);
+      process.once("SIGTERM", resolve);
+    });
+    await new Promise((resolve) => server.close(resolve));
+    return;
   }
   if (command === "status") {
     const paths = pathsFor(options.home);

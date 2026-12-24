@@ -1793,6 +1793,44 @@ function createStore(database, now) {
         WHERE job.project_id=? AND job.family_key IS NOT NULL AND job.family_key <> ''
         ORDER BY job.created_at`).all(safeProjectId).map((row) => ({ ...row }));
     },
+    // The dashboard feed: every delivered lesson with the project and CLI it
+    // reached and the reviewer family it belongs to, newest first. projectId
+    // scopes it to one project; null means every project. The family comes from
+    // the publishing job joined on the document path (the same join the
+    // effectiveness report uses — reflection_emissions.family_id is a derived
+    // document identity and does not match reviewer_jobs.family_key).
+    listDashboardEmissions({ projectId = null } = {}) {
+      const safeProjectId = projectId === null ? null : assertString(projectId, "projectId", 4096);
+      return database.prepare(`SELECT emission.document_path, emission.family_id,
+          emission.session_uid, emission.context_epoch, emission.task_fingerprint,
+          emission.selected_at, emission.emitted_at, emission.outcome,
+          session.project_id AS project_id, session.cli AS cli,
+          job.family_key AS family_key, job.final_severity AS final_severity
+        FROM reflection_emissions AS emission
+        LEFT JOIN sessions AS session ON session.session_uid = emission.session_uid
+        LEFT JOIN reviewer_jobs AS job ON job.job_id = (
+          SELECT latest.job_id FROM reviewer_jobs AS latest
+          WHERE latest.published_path = emission.document_path
+          ORDER BY latest.completed_at DESC, latest.job_id DESC LIMIT 1
+        )
+        WHERE emission.outcome='emitted' AND emission.emitted_at IS NOT NULL
+          AND (? IS NULL OR session.project_id = ?)
+        ORDER BY emission.emitted_at DESC`).all(safeProjectId, safeProjectId)
+        .map((row) => ({ ...row }));
+    },
+    // Complaints that can be attributed to a session, for the dashboard's
+    // same-session recurrence check. Newest first; projectId scopes, null means
+    // every project.
+    listDashboardComplaints({ projectId = null } = {}) {
+      const safeProjectId = projectId === null ? null : assertString(projectId, "projectId", 4096);
+      return database.prepare(`SELECT job.family_key, event.session_uid, job.project_id, job.created_at
+        FROM reviewer_jobs AS job
+        JOIN session_events AS event ON event.event_uid = job.source_event_uid
+        WHERE job.family_key IS NOT NULL AND job.family_key <> ''
+          AND (? IS NULL OR job.project_id = ?)
+        ORDER BY job.created_at DESC`).all(safeProjectId, safeProjectId)
+        .map((row) => ({ ...row }));
+    },
     // Every emission for this project's documents, newest first, with the family
     // it belongs to. Effectiveness is a per-family question: how often was THIS
     // lesson delivered, and did the problem come back afterwards.
